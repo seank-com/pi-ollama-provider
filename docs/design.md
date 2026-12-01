@@ -22,9 +22,12 @@ bounded `/api/show`. An explicit `models` entry overrides that tag's display
 name, context window, output tokens, and reasoning. Vision still comes only
 from a verified show result. A missing or empty `models` object discovers tags
 and does not require a per-tag edit. `/api/tags` uses the existing metadata
-timeout and body bound. There is no poll. `/model` refreshes Pi's built-in
-catalogs and then selects a model; it does not re-run this extension, so a
-newly added server tag appears after `/reload`, not from `/model` itself.
+timeout and body bound. There is no poll. The installed host refreshes providers that supply `refreshModels` when the
+model picker opens, when `/model` does not already have an exact cached match,
+and when `ModelRuntime.refresh` runs with network allowed. That hook re-reads
+tags and show, then replaces both the registered models and the stream
+metadata. An exact `/model provider/id` match does not refresh. `model_select`
+does not refresh. `/reload` still re-runs extension load. There is no poll.
 Completion/tools capabilities and one compatible
 context-length value are required; reasoning additionally requires thinking.
 Invalid/mismatching models are rejected. Transport-unavailable models retain

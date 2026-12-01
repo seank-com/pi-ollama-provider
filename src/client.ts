@@ -72,9 +72,12 @@ export type ShowResult =
  * or a 404, including a redirect, an oversized body, or malformed JSON, is
  * invalid.
  */
-export async function postShow(fetch: FetchLike, baseUrl: string, model: string, timeoutMs: number): Promise<ShowResult> {
+export async function postShow(fetch: FetchLike, baseUrl: string, model: string, timeoutMs: number, caller?: AbortSignal): Promise<ShowResult> {
+	if (caller?.aborted) throw new DOMException("The operation was aborted", "AbortError");
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
+	const stop = () => controller.abort();
+	caller?.addEventListener("abort", stop, { once: true });
 	try {
 		const response = await fetch(`${baseUrl}${OLLAMA_SHOW_PATH}`, {
 			method: "POST",
@@ -106,10 +109,12 @@ export async function postShow(fetch: FetchLike, baseUrl: string, model: string,
 			return { kind: "invalid", code: "METADATA_INVALID", detail: "response is not a JSON object" };
 		}
 		return { kind: "ok", body: body as Record<string, unknown> };
-	} catch {
+	} catch (error) {
+		if (caller?.aborted) throw error instanceof DOMException ? error : new DOMException("The operation was aborted", "AbortError");
 		return { kind: "unreachable", detail: controller.signal.aborted ? "timed out" : "connection failed" };
 	} finally {
 		clearTimeout(timer);
+		caller?.removeEventListener("abort", stop);
 	}
 }
 
@@ -119,9 +124,12 @@ export type TagsResult =
 	| { kind: "invalid"; code: "HTTP_ERROR" | "METADATA_INVALID"; detail: string };
 
 /** One bounded GET `/api/tags`. Same metadata bound and refusal rules as `/api/show`. */
-export async function getTags(fetch: FetchLike, baseUrl: string, timeoutMs: number, isReference: (name: string) => boolean): Promise<TagsResult> {
+export async function getTags(fetch: FetchLike, baseUrl: string, timeoutMs: number, isReference: (name: string) => boolean, caller?: AbortSignal): Promise<TagsResult> {
+	if (caller?.aborted) throw new DOMException("The operation was aborted", "AbortError");
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
+	const stop = () => controller.abort();
+	caller?.addEventListener("abort", stop, { once: true });
 	try {
 		const response = await fetch(`${baseUrl}${OLLAMA_TAGS_PATH}`, {
 			method: "GET",
@@ -156,9 +164,11 @@ export async function getTags(fetch: FetchLike, baseUrl: string, timeoutMs: numb
 			if (!names.includes(name)) names.push(name);
 		}
 		return { kind: "ok", names };
-	} catch {
+	} catch (error) {
+		if (caller?.aborted) throw error instanceof DOMException ? error : new DOMException("The operation was aborted", "AbortError");
 		return { kind: "unreachable", detail: controller.signal.aborted ? "timed out" : "connection failed" };
 	} finally {
 		clearTimeout(timer);
+		caller?.removeEventListener("abort", stop);
 	}
 }

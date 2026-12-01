@@ -294,7 +294,7 @@ test("validated models register under provider ollama with API pi-ollama-chat; r
 	assert.equal(stream.events.at(-1).type, "done");
 });
 
-test("a configuration whose every model is rejected registers no provider but reports status", async () => {
+test("a configuration whose every model is rejected registers an empty refreshable catalog and reports status", async () => {
 	const contents = configText({ "missing:1b": { displayName: "Missing", contextWindow: 8192, maxOutputTokens: 1024, reasoning: false } });
 	const { pi, registered, statuses, sessionStart } = fakePi();
 	await createOllamaProviderExtension({
@@ -305,6 +305,8 @@ test("a configuration whose every model is rejected registers no provider but re
 		fileSystem: fakeFs(contents),
 	})(pi);
 	sessionStart();
-	assert.deepEqual(registered, []);
+	assert.equal(registered.length, 1);
+	assert.deepEqual(registered[0].config.models, []);
+	assert.equal(typeof registered[0].config.refreshModels, "function");
 	assert.deepEqual(statuses, [[STATUS_KEY, "Ollama dgx.test:11434: missing:1b rejected (MODEL_UNAVAILABLE); tags HTTP_ERROR"]]);
 });

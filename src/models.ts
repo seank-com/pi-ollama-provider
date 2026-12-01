@@ -122,15 +122,17 @@ export interface ModelResolution {
  * `/api/show`. Explicit entries override discovered display, context, output,
  * and reasoning. Vision stays on the show result. No timer beyond metadataMs.
  */
-export async function resolveAndValidateModels(config: OllamaProviderConfig, fetch: FetchLike): Promise<ModelResolution> {
-	const tags = await getTags(fetch, config.baseUrl, config.timeouts.metadataMs, (name) => MODEL_REFERENCE.test(name));
+export async function resolveAndValidateModels(config: OllamaProviderConfig, fetch: FetchLike, signal?: AbortSignal): Promise<ModelResolution> {
+	if (signal?.aborted) throw new DOMException("The operation was aborted", "AbortError");
+	const tags = await getTags(fetch, config.baseUrl, config.timeouts.metadataMs, (name) => MODEL_REFERENCE.test(name), signal);
 	const tagsNote = tags.kind === "ok" ? undefined : tags.kind === "unreachable" ? "tags unreachable" : `tags ${tags.code}`;
 	const ids = [
 		...config.models.keys(),
 		...(tags.kind === "ok" ? tags.names.filter((name) => !config.models.has(name)) : []),
 	];
 	const validations = await Promise.all(ids.map(async (id) => {
-		const shown = await postShow(fetch, config.baseUrl, id, config.timeouts.metadataMs);
+		if (signal?.aborted) throw new DOMException("The operation was aborted", "AbortError");
+		const shown = await postShow(fetch, config.baseUrl, id, config.timeouts.metadataMs, signal);
 		const explicit = config.models.get(id);
 		return validateShowResult(explicit ?? discoveredModel(id, shown), shown);
 	}));

@@ -69,12 +69,27 @@ export function createOllamaProviderExtension<TStream extends PiEventSink>(optio
 
 		mode = overrideMode ?? config.mode;
 
-		const { validations, tagsNote } = await resolveAndValidateModels(config, fetch);
-		const listed = formatRegistrationStatus(config, validations);
-		status = tagsNote ? (validations.length === 0 ? `Ollama ${new URL(config.baseUrl).host}: ${tagsNote}` : `${listed}; ${tagsNote}`) : listed;
-		const accepted = validations.filter((validation) => validation.status === "verified" || (validation.status === "unverified" && config.models.has(validation.model.id)));
-		if (accepted.length === 0) return;
-
+		const streamModels = new Map<string, { id: string; contextWindow: number; reasoning: boolean; vision?: boolean }>();
+		const accept = (validations: Awaited<ReturnType<typeof resolveAndValidateModels>>["validations"]) =>
+			validations.filter((validation) => validation.status === "verified" || (validation.status === "unverified" && config.models.has(validation.model.id)));
+		const install = (resolution: Awaited<ReturnType<typeof resolveAndValidateModels>>) => {
+			const listed = formatRegistrationStatus(config, resolution.validations);
+			status = resolution.tagsNote
+				? (resolution.validations.length === 0 ? `Ollama ${new URL(config.baseUrl).host}: ${resolution.tagsNote}` : `${listed}; ${resolution.tagsNote}`)
+				: listed;
+			const accepted = accept(resolution.validations);
+			streamModels.clear();
+			for (const validation of accepted) {
+				streamModels.set(validation.model.id, {
+					id: validation.model.id,
+					contextWindow: validation.model.contextWindow,
+					reasoning: validation.model.reasoning,
+					vision: validation.status === "verified" && validation.vision,
+				});
+			}
+			return accepted.map((validation) => piModelDefinition(config, validation));
+		};
+		let published = install(await resolveAndValidateModels(config, fetch));
 		const deps = {
 			mode,
 			observability: () => active ? queryObservabilityPolicy(pi.events) : undefined,
@@ -82,12 +97,7 @@ export function createOllamaProviderExtension<TStream extends PiEventSink>(optio
 			baseUrl: config.baseUrl,
 			keepAlive: config.keepAlive,
 			streamIdleMs: config.timeouts.streamIdleMs,
-			models: new Map(accepted.map((validation) => [validation.model.id, {
-				id: validation.model.id,
-				contextWindow: validation.model.contextWindow,
-				reasoning: validation.model.reasoning,
-				vision: validation.status === "verified" && validation.vision,
-			}])),
+			models: streamModels,
 		};
 		const streamSimple = (model: PiStreamModel, context: unknown, streamOptions?: PiStreamOptions): TStream => {
 			const stream = options.createEventStream();
@@ -102,7 +112,14 @@ export function createOllamaProviderExtension<TStream extends PiEventSink>(optio
 			// Pi requires an API key when models are defined. It is never sent.
 			apiKey: "unused",
 			streamSimple,
-			models: accepted.map((validation) => piModelDefinition(config, validation)),
+			models: published,
+			async refreshModels(context: { allowNetwork: boolean; signal: AbortSignal }) {
+				if (!context.allowNetwork) return published;
+				const resolution = await resolveAndValidateModels(config, fetch, context.signal);
+				if (context.signal.aborted) throw new DOMException("The operation was aborted", "AbortError");
+				published = install(resolution);
+				return published;
+			},
 		});
 	};
 }
