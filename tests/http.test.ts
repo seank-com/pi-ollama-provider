@@ -94,7 +94,8 @@ for (const status of [307, 308]) {
 
 test("metadata classification separates invalid answers from transport unavailability", { timeout: 20_000 }, async (t) => {
 	const hanging: ServerResponse[] = [];
-	const server = await listen((_request, body, response) => {
+	const server = await listen((request, body, response) => {
+		if (request.url === "/api/tags") return void response.end(JSON.stringify({ models: [] }));
 		const model = JSON.parse(body).model as string;
 		if (model === "malformed") return void response.end("{\"capabilities\": [");
 		if (model === "array") return void response.end("[]");

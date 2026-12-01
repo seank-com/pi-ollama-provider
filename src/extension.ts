@@ -5,7 +5,7 @@ import type { FetchLike } from "./client.ts";
 import { loadOllamaProviderConfig, validateOllamaProviderMode, type ConfigFileSystem, type OllamaProviderConfig, type OllamaProviderMode } from "./config.ts";
 import { queryObservabilityPolicy, type ObservabilityBus } from "./observability.ts";
 import { OllamaProviderError } from "./errors.ts";
-import { formatRegistrationStatus, piModelDefinition, validateConfiguredModels } from "./models.ts";
+import { formatRegistrationStatus, piModelDefinition, resolveAndValidateModels } from "./models.ts";
 import { streamOllamaChat, type PiEventSink, type PiStreamModel, type PiStreamOptions } from "./stream.ts";
 
 export const STATUS_KEY = "ollama-provider";
@@ -69,9 +69,10 @@ export function createOllamaProviderExtension<TStream extends PiEventSink>(optio
 
 		mode = overrideMode ?? config.mode;
 
-		const validations = await validateConfiguredModels(config, fetch);
-		status = formatRegistrationStatus(config, validations);
-		const accepted = validations.filter((validation) => validation.status !== "rejected");
+		const { validations, tagsNote } = await resolveAndValidateModels(config, fetch);
+		const listed = formatRegistrationStatus(config, validations);
+		status = tagsNote ? (validations.length === 0 ? `Ollama ${new URL(config.baseUrl).host}: ${tagsNote}` : `${listed}; ${tagsNote}`) : listed;
+		const accepted = validations.filter((validation) => validation.status === "verified" || (validation.status === "unverified" && config.models.has(validation.model.id)));
 		if (accepted.length === 0) return;
 
 		const deps = {

@@ -1,6 +1,6 @@
 import { OLLAMA_API_ID, type OllamaProviderErrorCode } from "./contract.ts";
-import { postShow, type FetchLike, type ShowResult } from "./client.ts";
-import type { OllamaModelConfig, OllamaProviderConfig } from "./config.ts";
+import { getTags, postShow, type FetchLike, type ShowResult } from "./client.ts";
+import { MODEL_REFERENCE, type OllamaModelConfig, type OllamaProviderConfig } from "./config.ts";
 import type { PiThinkingLevelMap } from "./convert.ts";
 
 /** Pi thinking levels other than off, in Pi's order. */
@@ -92,10 +92,54 @@ export function validateShowResult(model: OllamaModelConfig, result: ShowResult)
 	return { status: "verified", model, vision, thinkingLevelMap: map, unmappedThinkingValues: unmapped };
 }
 
+function contextLength(body: Record<string, unknown>): number | undefined {
+	const lengths = [...new Set(contextLengths(body.model_info))];
+	return lengths.length === 1 ? lengths[0] : undefined;
+}
+
+function discoveredModel(id: string, result: ShowResult): OllamaModelConfig {
+	if (result.kind !== "ok") return { id, displayName: id, contextWindow: 2048, maxOutputTokens: 256, reasoning: false };
+	const length = contextLength(result.body);
+	const capabilities = Array.isArray(result.body.capabilities) ? result.body.capabilities.filter((item) => typeof item === "string") : [];
+	const contextWindow = length ?? 2048;
+	return {
+		id,
+		displayName: id,
+		contextWindow,
+		maxOutputTokens: length ?? 256,
+		reasoning: capabilities.includes("thinking"),
+	};
+}
+
+export interface ModelResolution {
+	validations: ModelValidation[];
+	/** Set when `/api/tags` did not return names. Explicit entries are still validated. */
+	tagsNote?: string;
+}
+
+/**
+ * Discovers server tags, then validates each tag and each explicit entry with
+ * `/api/show`. Explicit entries override discovered display, context, output,
+ * and reasoning. Vision stays on the show result. No timer beyond metadataMs.
+ */
+export async function resolveAndValidateModels(config: OllamaProviderConfig, fetch: FetchLike): Promise<ModelResolution> {
+	const tags = await getTags(fetch, config.baseUrl, config.timeouts.metadataMs, (name) => MODEL_REFERENCE.test(name));
+	const tagsNote = tags.kind === "ok" ? undefined : tags.kind === "unreachable" ? "tags unreachable" : `tags ${tags.code}`;
+	const ids = [
+		...config.models.keys(),
+		...(tags.kind === "ok" ? tags.names.filter((name) => !config.models.has(name)) : []),
+	];
+	const validations = await Promise.all(ids.map(async (id) => {
+		const shown = await postShow(fetch, config.baseUrl, id, config.timeouts.metadataMs);
+		const explicit = config.models.get(id);
+		return validateShowResult(explicit ?? discoveredModel(id, shown), shown);
+	}));
+	return { validations, tagsNote };
+}
+
 /** Validates every configured model in parallel. Each call is bounded by `timeouts.metadataMs`. */
 export async function validateConfiguredModels(config: OllamaProviderConfig, fetch: FetchLike): Promise<ModelValidation[]> {
-	return Promise.all([...config.models.values()].map(async (model) =>
-		validateShowResult(model, await postShow(fetch, config.baseUrl, model.id, config.timeouts.metadataMs))));
+	return (await resolveAndValidateModels(config, fetch)).validations;
 }
 
 export function piModelDefinition(config: OllamaProviderConfig, validation: ModelValidation): PiModelDefinition {

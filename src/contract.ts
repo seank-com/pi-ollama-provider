@@ -7,6 +7,7 @@ export const OLLAMA_PROVIDER_NAME = "ollama" as const;
 export const OLLAMA_API_ID = "pi-ollama-chat" as const;
 export const OLLAMA_CHAT_PATH = "/api/chat" as const;
 export const OLLAMA_SHOW_PATH = "/api/show" as const;
+export const OLLAMA_TAGS_PATH = "/api/tags" as const;
 export const OLLAMA_TOOL_CALL_ID_PREFIX = "ollama_" as const;
 export const OLLAMA_IMAGE_OMITTED_MARKER = "[image omitted: model is text-only]" as const;
 

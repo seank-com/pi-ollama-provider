@@ -16,8 +16,16 @@ network request. Windows is explicitly unsupported by this filesystem contract.
 
 `baseUrl` is a normalized HTTP(S) origin with no credentials, path prefix, query,
 or fragment. Only that configured origin is contacted; a Pi model's ambient
-`baseUrl` cannot override it. Exact configured model references are validated
-through bounded `/api/show`. Completion/tools capabilities and one compatible
+`baseUrl` cannot override it. At extension load and again when Pi reloads the extension, the provider reads
+`/api/tags` from the configured origin and validates each tag through the same
+bounded `/api/show`. An explicit `models` entry overrides that tag's display
+name, context window, output tokens, and reasoning. Vision still comes only
+from a verified show result. A missing or empty `models` object discovers tags
+and does not require a per-tag edit. `/api/tags` uses the existing metadata
+timeout and body bound. There is no poll. `/model` refreshes Pi's built-in
+catalogs and then selects a model; it does not re-run this extension, so a
+newly added server tag appears after `/reload`, not from `/model` itself.
+Completion/tools capabilities and one compatible
 context-length value are required; reasoning additionally requires thinking.
 Invalid/mismatching models are rejected. Transport-unavailable models retain
 the existing explicit unverified status instead of pretending metadata passed.

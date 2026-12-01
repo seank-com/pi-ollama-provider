@@ -1,9 +1,9 @@
-import { OLLAMA_CHAT_PATH, OLLAMA_SHOW_PATH } from "./contract.ts";
+import { OLLAMA_CHAT_PATH, OLLAMA_SHOW_PATH, OLLAMA_TAGS_PATH } from "./contract.ts";
 
 export type FetchLike = (url: string, init: {
-	method: "POST";
+	method: "GET" | "POST";
 	headers: Record<string, string>;
-	body: string;
+	body?: string;
 	/** Always manual: the configured origin is the only destination, so a 3xx is returned, never followed. */
 	redirect: "manual";
 	signal: AbortSignal;
@@ -106,6 +106,56 @@ export async function postShow(fetch: FetchLike, baseUrl: string, model: string,
 			return { kind: "invalid", code: "METADATA_INVALID", detail: "response is not a JSON object" };
 		}
 		return { kind: "ok", body: body as Record<string, unknown> };
+	} catch {
+		return { kind: "unreachable", detail: controller.signal.aborted ? "timed out" : "connection failed" };
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+export type TagsResult =
+	| { kind: "ok"; names: string[] }
+	| { kind: "unreachable"; detail: string }
+	| { kind: "invalid"; code: "HTTP_ERROR" | "METADATA_INVALID"; detail: string };
+
+/** One bounded GET `/api/tags`. Same metadata bound and refusal rules as `/api/show`. */
+export async function getTags(fetch: FetchLike, baseUrl: string, timeoutMs: number, isReference: (name: string) => boolean): Promise<TagsResult> {
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), timeoutMs);
+	try {
+		const response = await fetch(`${baseUrl}${OLLAMA_TAGS_PATH}`, {
+			method: "GET",
+			headers: { accept: "application/json" },
+			redirect: "manual",
+			signal: controller.signal,
+		});
+		if (!response.ok) {
+			await response.body?.cancel().catch(() => undefined);
+			const detail = isRedirectStatus(response.status)
+				? `unexpected redirect (HTTP ${response.status}) refused`
+				: `HTTP ${response.status}`;
+			return { kind: "invalid", code: "HTTP_ERROR", detail };
+		}
+		const { text, complete } = await readBoundedText(response, MAX_SHOW_BODY_BYTES);
+		if (!complete) return { kind: "invalid", code: "METADATA_INVALID", detail: `response exceeds ${MAX_SHOW_BODY_BYTES} bytes` };
+		let body: unknown;
+		try {
+			body = JSON.parse(text);
+		} catch {
+			return { kind: "invalid", code: "METADATA_INVALID", detail: "response is not JSON" };
+		}
+		if (!body || typeof body !== "object" || Array.isArray(body) || !Array.isArray((body as { models?: unknown }).models)) {
+			return { kind: "invalid", code: "METADATA_INVALID", detail: "response has no models array" };
+		}
+		const names: string[] = [];
+		for (const item of (body as { models: unknown[] }).models) {
+			if (!item || typeof item !== "object" || Array.isArray(item)) return { kind: "invalid", code: "METADATA_INVALID", detail: "model entry is not an object" };
+			const record = item as { name?: unknown; model?: unknown };
+			const name = typeof record.name === "string" ? record.name : record.model;
+			if (typeof name !== "string" || !isReference(name)) return { kind: "invalid", code: "METADATA_INVALID", detail: "model entry has no usable name" };
+			if (!names.includes(name)) names.push(name);
+		}
+		return { kind: "ok", names };
 	} catch {
 		return { kind: "unreachable", detail: controller.signal.aborted ? "timed out" : "connection failed" };
 	} finally {
