@@ -611,6 +611,45 @@ test("the hook is called exactly once, before fetch, and undefined keeps the bui
 	assert.equal(sent.think, false);
 });
 
+test("verified vision forwards user and tool images on the wire and does not log the bytes", async () => {
+	const bytes = "QUJD";
+	const context = {
+		messages: [
+			{ role: "user", content: [{ type: "text", text: "see" }, { type: "image", data: bytes, mimeType: "image/png" }], timestamp: 1 },
+			{ role: "assistant", content: [{ type: "toolCall", id: "ollama_1", name: "read", arguments: {} }], timestamp: 2 },
+			{ role: "toolResult", toolCallId: "ollama_1", toolName: "read", content: [{ type: "text", text: "shot" }, { type: "image", data: bytes, mimeType: "image/png" }], timestamp: 3 },
+		],
+	};
+	const logs: string[] = [];
+	const original = console.log;
+	console.log = (...args: unknown[]) => { logs.push(args.map(String).join(" ")); };
+	try {
+		const vision = scriptedFetch(() => new Response(bodyStream({ chunks: [doneChunk()] })));
+		const policy = { version: 1 as const, ready: true, sanitizeIntent: () => ({ ok: true as const, value: "see" }), redactRecovery: (payload: unknown) => payload };
+		await run(vision.fetch, {
+			deps: {
+				mode: "require-observability",
+				observability: () => policy,
+				models: new Map([[MODEL_ID, { id: MODEL_ID, contextWindow: 8192, reasoning: false, vision: true }]]),
+			},
+			onPayload: () => undefined,
+		}, context);
+		const sent = JSON.parse(vision.calls[0].init.body);
+		assert.deepEqual(sent.messages[0], { role: "user", content: "see", images: [bytes] });
+		assert.deepEqual(sent.messages[2].images, [bytes]);
+		assert.equal(sent.messages[2].role, "tool");
+		assert.equal(sent.messages.every((message: { content: string }) => !message.content.includes(bytes)), true);
+		assert.equal(logs.some((line) => line.includes(bytes)), false);
+
+		const textOnly = scriptedFetch(() => new Response(bodyStream({ chunks: [doneChunk()] })));
+		await run(textOnly.fetch, { onPayload: () => undefined }, context);
+		assert.equal(textOnly.calls[0].init.body.includes(bytes), false);
+		assert.equal(textOnly.calls[0].init.body.includes("[image omitted: model is text-only]"), true);
+	} finally {
+		console.log = original;
+	}
+});
+
 test("a replacement body is sent verbatim, and awaited hooks are supported", async () => {
 	const { fetch, calls } = ndjson({ chunks: [chunk({ content: "ok" }), doneChunk()] });
 	const replacement = {

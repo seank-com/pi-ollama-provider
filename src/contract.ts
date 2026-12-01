@@ -34,6 +34,8 @@ export interface OllamaToolCall {
 export interface OllamaChatMessage {
 	role: "system" | "user" | "assistant" | "tool";
 	content: string;
+	/** Base64 image bytes. Absent for text-only models and messages with no image. */
+	images?: string[];
 	thinking?: string;
 	tool_calls?: OllamaToolCall[];
 	tool_name?: string;

@@ -32,9 +32,12 @@ function configText(models: Record<string, unknown>) {
 
 test("design 8 validation table", () => {
 	assert.deepEqual(validateShowResult(reasoningModel, { kind: "unreachable", detail: "timed out" }), {
-		status: "unverified", model: reasoningModel, unmappedThinkingValues: [], detail: "timed out",
+		status: "unverified", model: reasoningModel, vision: false, unmappedThinkingValues: [], detail: "timed out",
 	});
-	assert.deepEqual(validateShowResult(reasoningModel, show()), { status: "verified", model: reasoningModel, unmappedThinkingValues: [] });
+	assert.deepEqual(validateShowResult(reasoningModel, show()), { status: "verified", model: reasoningModel, vision: false, unmappedThinkingValues: [] });
+	const seen = validateShowResult(plainModel, show({ capabilities: ["completion", "tools", "vision"] }));
+	assert.equal(seen.status === "verified" && seen.vision, true);
+	assert.equal(validateShowResult(plainModel, { kind: "unreachable", detail: "down" }).status === "unverified" && validateShowResult(plainModel, { kind: "unreachable", detail: "down" }).vision, false);
 	const rejected = (result: ShowResult, model = reasoningModel) => {
 		const validation = validateShowResult(model, result);
 		assert.equal(validation.status, "rejected");
@@ -92,6 +95,10 @@ test("Pi model definitions follow design Section 5", () => {
 		maxTokens: 16384,
 		compat: { supportsDeveloperRole: false, supportsReasoningEffort: false },
 	});
+	const vision = piModelDefinition(config, validateShowResult(plainModel, show({ capabilities: ["completion", "tools", "vision"] })));
+	assert.deepEqual(vision.input, ["text", "image"]);
+	const unverified = piModelDefinition(config, validateShowResult(plainModel, { kind: "unreachable", detail: "down" }));
+	assert.deepEqual(unverified.input, ["text"]);
 });
 
 test("validation calls /api/show once per model in parallel, bounded by metadataMs", async () => {

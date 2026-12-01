@@ -10,6 +10,8 @@ export type ModelValidation =
 	| {
 		status: "verified" | "unverified";
 		model: OllamaModelConfig;
+		/** True only when a verified `/api/show` lists the vision capability. */
+		vision: boolean;
 		thinkingLevelMap?: PiThinkingLevelMap;
 		/** Server thinking values no Pi level can carry. Reported, never renamed. */
 		unmappedThinkingValues: string[];
@@ -25,7 +27,7 @@ export interface PiModelDefinition {
 	baseUrl: string;
 	reasoning: boolean;
 	thinkingLevelMap?: PiThinkingLevelMap;
-	input: ["text"];
+	input: ["text"] | ["text", "image"];
 	cost: { input: 0; output: 0; cacheRead: 0; cacheWrite: 0 };
 	contextWindow: number;
 	maxTokens: number;
@@ -59,7 +61,7 @@ function contextLengths(modelInfo: unknown): number[] {
 /** Applies the design 8 validation table to one `/api/show` result. */
 export function validateShowResult(model: OllamaModelConfig, result: ShowResult): ModelValidation {
 	if (result.kind === "unreachable") {
-		return { status: "unverified", model, unmappedThinkingValues: [], detail: result.detail };
+		return { status: "unverified", model, vision: false, unmappedThinkingValues: [], detail: result.detail };
 	}
 	if (result.kind === "not_found") {
 		return { status: "rejected", model, code: "MODEL_UNAVAILABLE", detail: "the server does not have this model" };
@@ -71,6 +73,7 @@ export function validateShowResult(model: OllamaModelConfig, result: ShowResult)
 	}
 	const body = result.body;
 	const capabilities = Array.isArray(body.capabilities) ? body.capabilities.filter((item) => typeof item === "string") : [];
+	const vision = capabilities.includes("vision");
 	const mismatch = (detail: string): ModelValidation => ({ status: "rejected", model, code: "MODEL_CAPABILITY_MISMATCH", detail });
 	for (const required of ["completion", "tools"]) {
 		if (!capabilities.includes(required)) return mismatch(`capabilities lack ${required}`);
@@ -83,10 +86,10 @@ export function validateShowResult(model: OllamaModelConfig, result: ShowResult)
 	const rawValues = isRecord(body.thinking) && Array.isArray(body.thinking.values) ? body.thinking.values : [];
 	const values = rawValues.filter((value): value is string => typeof value === "string");
 	if (!model.reasoning || values.length === 0) {
-		return { status: "verified", model, unmappedThinkingValues: model.reasoning ? [] : values };
+		return { status: "verified", model, vision, unmappedThinkingValues: model.reasoning ? [] : values };
 	}
 	const { map, unmapped } = buildThinkingLevelMap(values);
-	return { status: "verified", model, thinkingLevelMap: map, unmappedThinkingValues: unmapped };
+	return { status: "verified", model, vision, thinkingLevelMap: map, unmappedThinkingValues: unmapped };
 }
 
 /** Validates every configured model in parallel. Each call is bounded by `timeouts.metadataMs`. */
@@ -104,7 +107,7 @@ export function piModelDefinition(config: OllamaProviderConfig, validation: Mode
 		baseUrl: config.baseUrl,
 		reasoning: model.reasoning,
 		...(validation.status !== "rejected" && validation.thinkingLevelMap ? { thinkingLevelMap: validation.thinkingLevelMap } : {}),
-		input: ["text"],
+		input: validation.status === "verified" && validation.vision ? ["text", "image"] : ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: model.contextWindow,
 		maxTokens: model.maxOutputTokens,

@@ -73,6 +73,8 @@ export interface StreamModelConfig {
 	id: string;
 	contextWindow: number;
 	reasoning: boolean;
+	/** From verified `/api/show` only. Absent means text-only. */
+	vision?: boolean;
 }
 
 export interface StreamDependencies {
@@ -246,7 +248,7 @@ export async function streamOllamaChat(
 		const configured = deps.models.get(model.id);
 		if (!configured) throw new OllamaProviderError("MODEL_UNAVAILABLE", "model is not in the provider configuration");
 		const built = buildOllamaChatRequest(
-			{ ...configured, thinkingLevelMap: model.thinkingLevelMap },
+			{ ...configured, thinkingLevelMap: model.thinkingLevelMap, vision: configured.vision === true },
 			context,
 			{ reasoning: options.reasoning, temperature: options.temperature, maxTokens: options.maxTokens, keepAlive: deps.keepAlive },
 		);

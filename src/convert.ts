@@ -24,6 +24,8 @@ export interface PiModelView {
 	contextWindow: number;
 	reasoning: boolean;
 	thinkingLevelMap?: PiThinkingLevelMap;
+	/** Set from verified `/api/show` vision, never from the caller's model object. */
+	vision?: boolean;
 }
 
 export interface NormalizedContext {
@@ -131,14 +133,25 @@ export function normalizePiContext(context: unknown): NormalizedContext {
 	return { systemPrompt, tools: [...tools.values()], messages };
 }
 
-function userOrResultText(content: unknown, what: string): string {
-	if (typeof content === "string") return content;
+function imageBytes(block: Record<string, unknown>): string {
+	if (typeof block.data !== "string" || block.data.length === 0) throw fail("image data is empty");
+	return block.data;
+}
+
+/** Text stays in `content`. Vision models put raw base64 on the supported `images` field, including tool results. */
+function textAndImages(content: unknown, what: string, acceptsImages: boolean): { content: string; images?: string[] } {
+	if (typeof content === "string") return { content };
 	if (!Array.isArray(content)) throw fail(`${what} content must be a string or an array`);
-	return content.map((block) => {
-		if (isRecord(block) && block.type === "text" && typeof block.text === "string") return block.text;
-		if (isRecord(block) && block.type === "image") return OLLAMA_IMAGE_OMITTED_MARKER;
-		throw fail(`${what} content contains an unsupported block`);
-	}).join("\n");
+	const images: string[] = [];
+	const parts: string[] = [];
+	for (const block of content) {
+		if (isRecord(block) && block.type === "text" && typeof block.text === "string") parts.push(block.text);
+		else if (isRecord(block) && block.type === "image") {
+			if (!acceptsImages) parts.push(OLLAMA_IMAGE_OMITTED_MARKER);
+			else images.push(imageBytes(block));
+		} else throw fail(`${what} content contains an unsupported block`);
+	}
+	return images.length > 0 ? { content: parts.join("\n"), images } : { content: parts.join("\n") };
 }
 
 function cloneJson<T>(value: T, what: string): T {
@@ -185,14 +198,15 @@ export function currentLoopStart(messages: readonly Record<string, unknown>[]): 
 }
 
 /** Maps the non-system conversation to Ollama messages, applying pruning and the thinking policy. */
-export function convertConversation(messages: readonly Record<string, unknown>[]): OllamaChatMessage[] {
+export function convertConversation(messages: readonly Record<string, unknown>[], options: { acceptsImages?: boolean } = {}): OllamaChatMessage[] {
+	const acceptsImages = options.acceptsImages === true;
 	const loopStart = currentLoopStart(messages);
 	const result: OllamaChatMessage[] = [];
 	let pruningResults = false;
 	for (const [index, message] of messages.entries()) {
 		if (message.role !== "toolResult") pruningResults = false;
 		if (message.role === "user") {
-			result.push({ role: "user", content: userOrResultText(message.content, "user") });
+			result.push({ role: "user", ...textAndImages(message.content, "user", acceptsImages) });
 		} else if (message.role === "assistant") {
 			if (message.stopReason === "error" || message.stopReason === "aborted") {
 				// A failed turn and the results that answer it are not replayable history.
@@ -207,7 +221,7 @@ export function convertConversation(messages: readonly Record<string, unknown>[]
 			}
 			result.push({
 				role: "tool",
-				content: userOrResultText(message.content, "tool result"),
+				...textAndImages(message.content, "tool result", acceptsImages),
 				tool_name: message.toolName,
 				tool_call_id: message.toolCallId,
 			});
@@ -258,7 +272,7 @@ export interface BuildRequestOptions {
 /** Builds the `/api/chat` body. Optional keys are absent when unset, never `undefined` or `null`. */
 export function buildOllamaChatRequest(model: PiModelView, context: unknown, options: BuildRequestOptions): OllamaChatRequest {
 	const normalized = normalizePiContext(context);
-	const messages = convertConversation(normalized.messages);
+	const messages = convertConversation(normalized.messages, { acceptsImages: model.vision === true });
 	if (normalized.systemPrompt.length > 0) messages.unshift({ role: "system", content: normalized.systemPrompt });
 	const tools = convertTools(normalized.tools);
 	const think = resolveThink(model, options.reasoning);

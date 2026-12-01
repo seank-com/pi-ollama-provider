@@ -81,7 +81,12 @@ export function createOllamaProviderExtension<TStream extends PiEventSink>(optio
 			baseUrl: config.baseUrl,
 			keepAlive: config.keepAlive,
 			streamIdleMs: config.timeouts.streamIdleMs,
-			models: new Map(accepted.map((validation) => [validation.model.id, validation.model])),
+			models: new Map(accepted.map((validation) => [validation.model.id, {
+				id: validation.model.id,
+				contextWindow: validation.model.contextWindow,
+				reasoning: validation.model.reasoning,
+				vision: validation.status === "verified" && validation.vision,
+			}])),
 		};
 		const streamSimple = (model: PiStreamModel, context: unknown, streamOptions?: PiStreamOptions): TStream => {
 			const stream = options.createEventStream();

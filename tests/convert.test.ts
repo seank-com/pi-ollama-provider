@@ -117,6 +117,21 @@ test("role mapping, text joining, and image omission", () => {
 	assert.equal(JSON.stringify(messages).includes("AAAA"), false);
 });
 
+test("verified vision forwards user and tool-result image bytes on the images field", () => {
+	const bytes = "AAAA";
+	const messages = convertConversation([
+		user([{ type: "text", text: "look" }, { type: "image", data: bytes, mimeType: "image/png" }]),
+		toolResult("ollama_1", "read", [{ type: "text", text: "shot" }, { type: "image", data: bytes, mimeType: "image/png" }]),
+	], { acceptsImages: true });
+	assert.deepEqual(messages, [
+		{ role: "user", content: "look", images: [bytes] },
+		{ role: "tool", content: "shot", images: [bytes], tool_name: "read", tool_call_id: "ollama_1" },
+	]);
+	assert.equal(messages.some((message) => message.content.includes(bytes)), false);
+	assert.equal(JSON.stringify(messages).includes(OLLAMA_IMAGE_OMITTED_MARKER), false);
+	assert.throws(() => convertConversation([user([{ type: "image", data: "", mimeType: "image/png" }])], { acceptsImages: true }), /image data is empty/);
+});
+
 test("tool IDs and argument objects in history, with tool_name and tool_call_id on results", () => {
 	const args = { path: "config.ts", nested: { keep: [1, 2] }, "x-unknown": true };
 	const history = [
