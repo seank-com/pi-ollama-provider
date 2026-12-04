@@ -32,9 +32,12 @@ function configText(models: Record<string, unknown>) {
 
 test("design 8 validation table", () => {
 	assert.deepEqual(validateShowResult(reasoningModel, { kind: "unreachable", detail: "timed out" }), {
-		status: "unverified", model: reasoningModel, unmappedThinkingValues: [], detail: "timed out",
+		status: "unverified", model: reasoningModel, vision: false, unmappedThinkingValues: [], detail: "timed out",
 	});
-	assert.deepEqual(validateShowResult(reasoningModel, show()), { status: "verified", model: reasoningModel, unmappedThinkingValues: [] });
+	assert.deepEqual(validateShowResult(reasoningModel, show()), { status: "verified", model: reasoningModel, vision: false, unmappedThinkingValues: [] });
+	const seen = validateShowResult(plainModel, show({ capabilities: ["completion", "tools", "vision"] }));
+	assert.equal(seen.status === "verified" && seen.vision, true);
+	assert.equal(validateShowResult(plainModel, { kind: "unreachable", detail: "down" }).status === "unverified" && validateShowResult(plainModel, { kind: "unreachable", detail: "down" }).vision, false);
 	const rejected = (result: ShowResult, model = reasoningModel) => {
 		const validation = validateShowResult(model, result);
 		assert.equal(validation.status, "rejected");
@@ -92,6 +95,10 @@ test("Pi model definitions follow design Section 5", () => {
 		maxTokens: 16384,
 		compat: { supportsDeveloperRole: false, supportsReasoningEffort: false },
 	});
+	const vision = piModelDefinition(config, validateShowResult(plainModel, show({ capabilities: ["completion", "tools", "vision"] })));
+	assert.deepEqual(vision.input, ["text", "image"]);
+	const unverified = piModelDefinition(config, validateShowResult(plainModel, { kind: "unreachable", detail: "down" }));
+	assert.deepEqual(unverified.input, ["text"]);
 });
 
 test("validation calls /api/show once per model in parallel, bounded by metadataMs", async () => {
@@ -111,6 +118,7 @@ test("validation calls /api/show once per model in parallel, bounded by metadata
 	let maxInFlight = 0;
 	const fetch: FetchLike = (url, init) => {
 		requests.push({ url, body: init.body });
+		if (url.endsWith("/api/tags")) return Promise.resolve(new Response(JSON.stringify({ models: [] }), { status: 200 }));
 		inFlight += 1;
 		maxInFlight = Math.max(maxInFlight, inFlight);
 		const model = JSON.parse(init.body).model;
@@ -137,8 +145,9 @@ test("validation calls /api/show once per model in parallel, bounded by metadata
 		["slow:1b", "unverified"],
 	]);
 	assert.equal(maxInFlight, 4);
-	assert.ok(requests.every((request) => request.url === "http://dgx.test:11434/api/show"));
-	assert.deepEqual(requests.map((request) => JSON.parse(request.body)), [
+	assert.equal(requests[0]?.url, "http://dgx.test:11434/api/tags");
+	assert.ok(requests.slice(1).every((request) => request.url === "http://dgx.test:11434/api/show"));
+	assert.deepEqual(requests.slice(1).map((request) => JSON.parse(request.body)), [
 		{ model: "qwen3.8:32b" }, { model: "llama4:8b" }, { model: "missing:1b" }, { model: "slow:1b" },
 	]);
 
@@ -190,6 +199,37 @@ function fakePi() {
 const noFetch: FetchLike = async () => {
 	throw new Error("unexpected network access");
 };
+
+test("a server tag appears after extension reload without a config edit", async () => {
+	const tags = ["known:latest"];
+	const calls: string[] = [];
+	const fetch: FetchLike = async (url, init) => {
+		calls.push(url);
+		if (url.endsWith("/api/tags")) return new Response(JSON.stringify({ models: tags.map((name) => ({ name })) }));
+		const model = JSON.parse(init.body ?? "{}").model;
+		return new Response(JSON.stringify({
+			capabilities: model === "known:latest" ? ["completion", "tools"] : ["completion", "tools", "vision"],
+			model_info: { "general.context_length": 8192 },
+		}));
+	};
+	const contents = JSON.stringify({ schemaVersion: 1, baseUrl: "http://dgx.test:11434", models: {
+		"known:latest": { displayName: "Known", contextWindow: 4096, maxOutputTokens: 1024, reasoning: false },
+	} });
+	const first = fakePi();
+	await createOllamaProviderExtension({ configDirName: ".pi", createEventStream: () => ({ push() {}, end() {} }), projectRoot: "/p", fetch, fileSystem: fakeFs(contents) })(first.pi);
+	tags.push("added:latest");
+	assert.deepEqual(first.registered[0].config.models.map((model: { id: string }) => model.id), ["known:latest"]);
+	assert.equal(first.registered[0].config.models[0].name, "Known");
+	assert.equal(calls.filter((url) => url.endsWith("/api/tags")).length, 1);
+	const reloaded = fakePi();
+	await createOllamaProviderExtension({ configDirName: ".pi", createEventStream: () => ({ push() {}, end() {} }), projectRoot: "/p", fetch, fileSystem: fakeFs(contents) })(reloaded.pi);
+	const models = reloaded.registered[0].config.models;
+	assert.deepEqual(models.map((model: { id: string; input: string[] }) => [model.id, model.input, model.name]), [
+		["known:latest", ["text"], "Known"],
+		["added:latest", ["text", "image"], "added:latest"],
+	]);
+	assert.equal(calls.filter((url) => url.endsWith("/api/tags")).length, 2);
+});
 
 test("missing configuration registers nothing, reports nothing, and makes no request", async () => {
 	const { pi, registered, statuses, sessionStart } = fakePi();
@@ -245,7 +285,7 @@ test("validated models register under provider ollama with API pi-ollama-chat; r
 	assert.equal(config.apiKey, "unused");
 	assert.deepEqual(config.models.map((model: any) => model.id), ["qwen3.8:32b"]);
 	assert.equal(config.models[0].thinkingLevelMap.high, "high");
-	assert.deepEqual(statuses, [[STATUS_KEY, "Ollama dgx.test:11434: qwen3.8:32b verified; missing:1b rejected (MODEL_UNAVAILABLE)"]]);
+	assert.deepEqual(statuses, [[STATUS_KEY, "Ollama dgx.test:11434: qwen3.8:32b verified; missing:1b rejected (MODEL_UNAVAILABLE); tags unreachable"]]);
 
 	// streamSimple returns the bound Pi stream synchronously and always terminates it.
 	const stream: any = config.streamSimple({ id: "qwen3.8:32b", provider: "ollama" }, { messages: [] }, {});
@@ -254,7 +294,7 @@ test("validated models register under provider ollama with API pi-ollama-chat; r
 	assert.equal(stream.events.at(-1).type, "done");
 });
 
-test("a configuration whose every model is rejected registers no provider but reports status", async () => {
+test("a configuration whose every model is rejected registers an empty refreshable catalog and reports status", async () => {
 	const contents = configText({ "missing:1b": { displayName: "Missing", contextWindow: 8192, maxOutputTokens: 1024, reasoning: false } });
 	const { pi, registered, statuses, sessionStart } = fakePi();
 	await createOllamaProviderExtension({
@@ -265,6 +305,8 @@ test("a configuration whose every model is rejected registers no provider but re
 		fileSystem: fakeFs(contents),
 	})(pi);
 	sessionStart();
-	assert.deepEqual(registered, []);
-	assert.deepEqual(statuses, [[STATUS_KEY, "Ollama dgx.test:11434: missing:1b rejected (MODEL_UNAVAILABLE)"]]);
+	assert.equal(registered.length, 1);
+	assert.deepEqual(registered[0].config.models, []);
+	assert.equal(typeof registered[0].config.refreshModels, "function");
+	assert.deepEqual(statuses, [[STATUS_KEY, "Ollama dgx.test:11434: missing:1b rejected (MODEL_UNAVAILABLE); tags HTTP_ERROR"]]);
 });

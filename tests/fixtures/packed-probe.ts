@@ -15,6 +15,7 @@ let explanationText="Read the fixture file.";
 const response=(res:any,content:string)=>res.end(JSON.stringify({model:modelId,message:{role:"assistant",content},done:true,done_reason:"stop",prompt_eval_count:5,eval_count:2})+"\n");
 const server=createServer((req,res)=>{
   let raw="";req.setEncoding("utf8");req.on("data",chunk=>{raw+=chunk;});req.on("end",()=>{
+    if(req.url==="/api/tags") {res.setHeader("content-type","application/json");res.end(JSON.stringify({models:[{name:modelId}]}));return;}
     const body=JSON.parse(raw);recorded.push({path:req.url!,body});res.setHeader("content-type","application/x-ndjson");
     if(req.url==="/api/show") {res.end(JSON.stringify({capabilities:["completion","tools"],model_info:{"fixture.context_length":8192}}));return;}
     if(body.messages[0]?.content.startsWith("Your previous tool call omitted")) {

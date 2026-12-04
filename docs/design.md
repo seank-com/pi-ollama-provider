@@ -16,8 +16,19 @@ network request. Windows is explicitly unsupported by this filesystem contract.
 
 `baseUrl` is a normalized HTTP(S) origin with no credentials, path prefix, query,
 or fragment. Only that configured origin is contacted; a Pi model's ambient
-`baseUrl` cannot override it. Exact configured model references are validated
-through bounded `/api/show`. Completion/tools capabilities and one compatible
+`baseUrl` cannot override it. At extension load and again when Pi reloads the extension, the provider reads
+`/api/tags` from the configured origin and validates each tag through the same
+bounded `/api/show`. An explicit `models` entry overrides that tag's display
+name, context window, output tokens, and reasoning. Vision still comes only
+from a verified show result. A missing or empty `models` object discovers tags
+and does not require a per-tag edit. `/api/tags` uses the existing metadata
+timeout and body bound. There is no poll. The installed host refreshes providers that supply `refreshModels` when the
+model picker opens, when `/model` does not already have an exact cached match,
+and when `ModelRuntime.refresh` runs with network allowed. That hook re-reads
+tags and show, then replaces both the registered models and the stream
+metadata. An exact `/model provider/id` match does not refresh. `model_select`
+does not refresh. `/reload` still re-runs extension load. There is no poll.
+Completion/tools capabilities and one compatible
 context-length value are required; reasoning additionally requires thinking.
 Invalid/mismatching models are rejected. Transport-unavailable models retain
 the existing explicit unverified status instead of pretending metadata passed.
@@ -79,8 +90,10 @@ alias; rebuild consumers together. Existing session files are not rewritten.
 Transcript normalization folds current system
 sections/tools and mid-conversation tool changes. Native messages preserve
 system/user/assistant/tool roles, separate thinking, historical tool IDs/names,
-and object arguments. JSON-schema tools are preserved. Unsupported modalities
-fail or use the existing explicit image-omission marker for text-only models.
+and object arguments. JSON-schema tools are preserved. A verified `/api/show` that lists `vision` advertises image input and forwards
+Pi user and tool-result image bytes on the native `images` array. Text-only and
+unverified models keep the existing image-omission marker and do not send those
+bytes. Other unsupported modalities fail. Image bytes are not written to logs.
 Thinking resolves from validated Pi level mappings; configured context windows
 are always sent as `options.num_ctx`, with `truncate:false`.
 
@@ -130,6 +143,7 @@ explicit, and additional encountered restrictions must be surfaced in review.
 | --- | --- |
 | Metadata timeout 5,000 ms and stream-idle timeout 900,000 ms by default; `timeouts.metadataMs`/`streamIdleMs` override. Location: `src/config.ts`, `src/client.ts`. | Abort configured metadata waits or gaps in response bytes, including load/queue time. Specific numeric necessity and owner approval are not established; platform HTTP deadlines remain separate. |
 | Configuration size 64 KiB, metadata body 4 MiB, error body 64 KiB and NDJSON line 8,388,608 UTF-16 units. Location: `src/config.ts`, `src/client.ts`, `src/stream.ts`. | Rejects oversized input/response frames. This bounds accepted data; measurements and explicit approval supporting these values are not established. |
+| Image input is advertised only when a verified `/api/show` lists `vision`. Location: `src/models.ts`, `src/convert.ts`. | Stops a text-only or unverified model from being offered images, and stops image bytes from being sent or logged for those models. Approved by the owner request in group message 1994. |
 | Error detail 500 characters, unwrap depth 3. Location: `src/errors.ts`; fixed component values. | Limits diagnostic rendering/traversal, potentially losing detail. The precise values' rationale and approval are not established. |
 | Protected strict configuration, exact origin/model validation, redirect refusal and capability/payload-callback gating in strict mode. Locations: configuration/client/extension code and modes above. | Enforces the described model/egress contract, not an inferred hostile same-account boundary. Existing filesystem modes, aliases and validation exclusions still need their specific approval evidence mapped; this table is not that authority. |
 | `scripts/test.ts` default child 120,000 ms; package/integration outer 60,000 ms; fixture pack/install/typecheck/probe 30,000 ms; HTTP/stream cases 10,000 ms or 20,000 ms. | These are current functional-test execution budgets and can fail slow runs. Test maintainers own them; explicit owner approval for these values is not established. No production timeout is selected by them. |

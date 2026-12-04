@@ -233,7 +233,7 @@ const TOP_KEYS = new Set(["schemaVersion", "mode", "baseUrl", "timeouts", "keepA
 const TIMEOUT_KEYS = new Set(["metadataMs", "streamIdleMs"]);
 const MODEL_KEYS = new Set(["displayName", "contextWindow", "maxOutputTokens", "reasoning"]);
 // No whitespace, C0/C1 controls, or bidirectional formatting characters.
-const MODEL_REFERENCE = /^[^\s\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]{1,200}$/u;
+export const MODEL_REFERENCE = /^[^\s\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]{1,200}$/u;
 const DISPLAY_NAME_FORBIDDEN = /[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/u;
 const GO_DURATION = /^[-+]?(?:0|(?:(?:\d+(?:\.\d*)?|\.\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$/u;
 
@@ -312,7 +312,7 @@ export function parseOllamaProviderConfig(text: string, configPath: string): Oll
 			: integer(timeoutsRaw.streamIdleMs, 60_000, 3_600_000, "timeouts.streamIdleMs"),
 	});
 
-	const modelsRaw = record(top.models, "models");
+	const modelsRaw = top.models === undefined ? {} : record(top.models, "models");
 	const models = new Map<string, OllamaModelConfig>();
 	for (const [id, value] of Object.entries(modelsRaw)) {
 		if (!MODEL_REFERENCE.test(id)) throw invalid("model keys must be 1-200 characters without whitespace or control characters");
@@ -327,8 +327,6 @@ export function parseOllamaProviderConfig(text: string, configPath: string): Oll
 		if (typeof model.reasoning !== "boolean") throw invalid("reasoning must be a boolean");
 		models.set(id, Object.freeze({ id, displayName, contextWindow, maxOutputTokens, reasoning: model.reasoning }));
 	}
-	if (models.size === 0) throw invalid("models must declare at least one model");
-
 	return Object.freeze({
 		mode: top.mode === undefined ? "standalone" : validateOllamaProviderMode(top.mode),
 		schemaVersion: 1,

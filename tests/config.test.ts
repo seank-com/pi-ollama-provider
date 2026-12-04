@@ -247,7 +247,6 @@ test("numeric bounds, model keys, display names, reasoning, and keepAlive are en
 		validConfig({ timeouts: { streamIdleMs: 59999 } }),
 		validConfig({ timeouts: { streamIdleMs: 3600001 } }),
 		validConfig({ timeouts: [] }),
-		validConfig({ models: {} }),
 		validConfig({ models: [] }),
 		validConfig({ models: { "has space": { displayName: "Q", contextWindow: 4096, maxOutputTokens: 256, reasoning: false } } }),
 		validConfig({ models: { "tab\tname": { displayName: "Q", contextWindow: 4096, maxOutputTokens: 256, reasoning: false } } }),
@@ -261,6 +260,7 @@ test("numeric bounds, model keys, display names, reasoning, and keepAlive are en
 	]) {
 		assertCode(() => parse(bad), "CONFIG_INVALID");
 	}
+	assert.equal(parse(validConfig({ models: {} })).models.size, 0);
 	assert.equal(parse(model({ displayName: "x".repeat(200) })).models.size, 1);
 	assert.equal(parse(validConfig({ models: { ["m".repeat(200)]: { displayName: "Q", contextWindow: 4096, maxOutputTokens: 256, reasoning: false } } })).models.size, 1);
 });

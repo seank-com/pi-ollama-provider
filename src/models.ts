@@ -1,6 +1,6 @@
 import { OLLAMA_API_ID, type OllamaProviderErrorCode } from "./contract.ts";
-import { postShow, type FetchLike, type ShowResult } from "./client.ts";
-import type { OllamaModelConfig, OllamaProviderConfig } from "./config.ts";
+import { getTags, postShow, type FetchLike, type ShowResult } from "./client.ts";
+import { MODEL_REFERENCE, type OllamaModelConfig, type OllamaProviderConfig } from "./config.ts";
 import type { PiThinkingLevelMap } from "./convert.ts";
 
 /** Pi thinking levels other than off, in Pi's order. */
@@ -10,6 +10,8 @@ export type ModelValidation =
 	| {
 		status: "verified" | "unverified";
 		model: OllamaModelConfig;
+		/** True only when a verified `/api/show` lists the vision capability. */
+		vision: boolean;
 		thinkingLevelMap?: PiThinkingLevelMap;
 		/** Server thinking values no Pi level can carry. Reported, never renamed. */
 		unmappedThinkingValues: string[];
@@ -25,7 +27,7 @@ export interface PiModelDefinition {
 	baseUrl: string;
 	reasoning: boolean;
 	thinkingLevelMap?: PiThinkingLevelMap;
-	input: ["text"];
+	input: ["text"] | ["text", "image"];
 	cost: { input: 0; output: 0; cacheRead: 0; cacheWrite: 0 };
 	contextWindow: number;
 	maxTokens: number;
@@ -59,7 +61,7 @@ function contextLengths(modelInfo: unknown): number[] {
 /** Applies the design 8 validation table to one `/api/show` result. */
 export function validateShowResult(model: OllamaModelConfig, result: ShowResult): ModelValidation {
 	if (result.kind === "unreachable") {
-		return { status: "unverified", model, unmappedThinkingValues: [], detail: result.detail };
+		return { status: "unverified", model, vision: false, unmappedThinkingValues: [], detail: result.detail };
 	}
 	if (result.kind === "not_found") {
 		return { status: "rejected", model, code: "MODEL_UNAVAILABLE", detail: "the server does not have this model" };
@@ -71,6 +73,7 @@ export function validateShowResult(model: OllamaModelConfig, result: ShowResult)
 	}
 	const body = result.body;
 	const capabilities = Array.isArray(body.capabilities) ? body.capabilities.filter((item) => typeof item === "string") : [];
+	const vision = capabilities.includes("vision");
 	const mismatch = (detail: string): ModelValidation => ({ status: "rejected", model, code: "MODEL_CAPABILITY_MISMATCH", detail });
 	for (const required of ["completion", "tools"]) {
 		if (!capabilities.includes(required)) return mismatch(`capabilities lack ${required}`);
@@ -83,16 +86,62 @@ export function validateShowResult(model: OllamaModelConfig, result: ShowResult)
 	const rawValues = isRecord(body.thinking) && Array.isArray(body.thinking.values) ? body.thinking.values : [];
 	const values = rawValues.filter((value): value is string => typeof value === "string");
 	if (!model.reasoning || values.length === 0) {
-		return { status: "verified", model, unmappedThinkingValues: model.reasoning ? [] : values };
+		return { status: "verified", model, vision, unmappedThinkingValues: model.reasoning ? [] : values };
 	}
 	const { map, unmapped } = buildThinkingLevelMap(values);
-	return { status: "verified", model, thinkingLevelMap: map, unmappedThinkingValues: unmapped };
+	return { status: "verified", model, vision, thinkingLevelMap: map, unmappedThinkingValues: unmapped };
+}
+
+function contextLength(body: Record<string, unknown>): number | undefined {
+	const lengths = [...new Set(contextLengths(body.model_info))];
+	return lengths.length === 1 ? lengths[0] : undefined;
+}
+
+function discoveredModel(id: string, result: ShowResult): OllamaModelConfig {
+	if (result.kind !== "ok") return { id, displayName: id, contextWindow: 2048, maxOutputTokens: 256, reasoning: false };
+	const length = contextLength(result.body);
+	const capabilities = Array.isArray(result.body.capabilities) ? result.body.capabilities.filter((item) => typeof item === "string") : [];
+	const contextWindow = length ?? 2048;
+	return {
+		id,
+		displayName: id,
+		contextWindow,
+		maxOutputTokens: length ?? 256,
+		reasoning: capabilities.includes("thinking"),
+	};
+}
+
+export interface ModelResolution {
+	validations: ModelValidation[];
+	/** Set when `/api/tags` did not return names. Explicit entries are still validated. */
+	tagsNote?: string;
+}
+
+/**
+ * Discovers server tags, then validates each tag and each explicit entry with
+ * `/api/show`. Explicit entries override discovered display, context, output,
+ * and reasoning. Vision stays on the show result. No timer beyond metadataMs.
+ */
+export async function resolveAndValidateModels(config: OllamaProviderConfig, fetch: FetchLike, signal?: AbortSignal): Promise<ModelResolution> {
+	if (signal?.aborted) throw new DOMException("The operation was aborted", "AbortError");
+	const tags = await getTags(fetch, config.baseUrl, config.timeouts.metadataMs, (name) => MODEL_REFERENCE.test(name), signal);
+	const tagsNote = tags.kind === "ok" ? undefined : tags.kind === "unreachable" ? "tags unreachable" : `tags ${tags.code}`;
+	const ids = [
+		...config.models.keys(),
+		...(tags.kind === "ok" ? tags.names.filter((name) => !config.models.has(name)) : []),
+	];
+	const validations = await Promise.all(ids.map(async (id) => {
+		if (signal?.aborted) throw new DOMException("The operation was aborted", "AbortError");
+		const shown = await postShow(fetch, config.baseUrl, id, config.timeouts.metadataMs, signal);
+		const explicit = config.models.get(id);
+		return validateShowResult(explicit ?? discoveredModel(id, shown), shown);
+	}));
+	return { validations, tagsNote };
 }
 
 /** Validates every configured model in parallel. Each call is bounded by `timeouts.metadataMs`. */
 export async function validateConfiguredModels(config: OllamaProviderConfig, fetch: FetchLike): Promise<ModelValidation[]> {
-	return Promise.all([...config.models.values()].map(async (model) =>
-		validateShowResult(model, await postShow(fetch, config.baseUrl, model.id, config.timeouts.metadataMs))));
+	return (await resolveAndValidateModels(config, fetch)).validations;
 }
 
 export function piModelDefinition(config: OllamaProviderConfig, validation: ModelValidation): PiModelDefinition {
@@ -104,7 +153,7 @@ export function piModelDefinition(config: OllamaProviderConfig, validation: Mode
 		baseUrl: config.baseUrl,
 		reasoning: model.reasoning,
 		...(validation.status !== "rejected" && validation.thinkingLevelMap ? { thinkingLevelMap: validation.thinkingLevelMap } : {}),
-		input: ["text"],
+		input: validation.status === "verified" && validation.vision ? ["text", "image"] : ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: model.contextWindow,
 		maxTokens: model.maxOutputTokens,

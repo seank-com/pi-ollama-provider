@@ -7,6 +7,7 @@ export const OLLAMA_PROVIDER_NAME = "ollama" as const;
 export const OLLAMA_API_ID = "pi-ollama-chat" as const;
 export const OLLAMA_CHAT_PATH = "/api/chat" as const;
 export const OLLAMA_SHOW_PATH = "/api/show" as const;
+export const OLLAMA_TAGS_PATH = "/api/tags" as const;
 export const OLLAMA_TOOL_CALL_ID_PREFIX = "ollama_" as const;
 export const OLLAMA_IMAGE_OMITTED_MARKER = "[image omitted: model is text-only]" as const;
 
@@ -34,6 +35,8 @@ export interface OllamaToolCall {
 export interface OllamaChatMessage {
 	role: "system" | "user" | "assistant" | "tool";
 	content: string;
+	/** Base64 image bytes. Absent for text-only models and messages with no image. */
+	images?: string[];
 	thinking?: string;
 	tool_calls?: OllamaToolCall[];
 	tool_name?: string;
